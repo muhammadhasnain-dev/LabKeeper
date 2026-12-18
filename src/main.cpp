@@ -1,519 +1,748 @@
 #include <iostream>
 #include <fstream>
+#include <sstream>
 #include <string>
 using namespace std;
 
-// Maximum rows and columns for file tables
 const int MAX_ROWS = 100;
 const int MAX_COLS = 6;
 
-// Struct for user accounts (makes login & register easy to read)
+// One account in the system. The role decides which dashboard the user sees.
 struct User {
-    string id;
-    string name;
-    string email;
-    string password;
-    string role; // "Admin", "LabAssistant", or "Student"
+    string id, name, email, password, role;
 };
 
-// ============================================================
-// Function Declarations (Prototypes)
-// ============================================================
+// All arrays and their record counts are kept together in one structure.
+// This makes it easier to pass project data to the functions.
+struct ProjectData {
+    User users[MAX_ROWS];             // Accounts for admin, lab assistant and student
+    int userCount;                    // Number of registered accounts
 
-// Common File Handling & Validation (Member 4)
-int getMenuChoice();
-bool isValidEmail(string email);
-bool loadFile(string filename, string table[][MAX_COLS], int &rowCount, int cols);
-bool saveFile(string filename, string table[][MAX_COLS], int rowCount, int cols);
-void loadUsers(User users[], int &userCount);
-void saveUsers(User users[], int userCount);
+    string labs[MAX_ROWS][MAX_COLS];  // Only one record: Physics Lab (PH01)
+    int labCount;                     // Always 1 in this project
 
-// Authentication & Role Menus (Member 4)
-void registerUser(User users[], int &userCount);
-bool loginUser(User users[], int userCount, User &loggedInUser);
-void showAdminMenu(User loggedInUser, User users[], int &userCount, string labs[][MAX_COLS], int &labCount, string equipment[][MAX_COLS], int &equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int &histCount, string damages[][MAX_COLS], int &dmgCount);
-void showAssistantMenu(User loggedInUser, string equipment[][MAX_COLS], int &equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int &histCount, string damages[][MAX_COLS], int &dmgCount);
-void showStudentMenu(User loggedInUser, string equipment[][MAX_COLS], int equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int histCount);
+    string equipment[MAX_ROWS][MAX_COLS]; // ID, name, PH Lab ID, total quantity, available quantity
+    int equipmentCount;
 
-// Member 1 Placeholders (Administrator)
-void manageLaboratories(string labs[][MAX_COLS], int &labCount);
-void manageEquipment(string equipment[][MAX_COLS], int &equipCount);
-void manageUsers(User users[], int &userCount);
-void viewAllBorrowingHistory(string history[][MAX_COLS], int histCount);
-void generateReports(string equipment[][MAX_COLS], int equipCount, string history[][MAX_COLS], int histCount, string damages[][MAX_COLS], int dmgCount);
+    string requests[MAX_ROWS][MAX_COLS]; // Request ID, student ID, equipment ID, quantity, status
+    int requestCount;
 
-// Member 2 Placeholders (Lab Assistant)
-void viewEquipmentAssistant(string equipment[][MAX_COLS], int equipCount);
-void reviewRequests(string requests[][MAX_COLS], int &reqCount);
-void issueAndReturnEquipment(string equipment[][MAX_COLS], int &equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int &histCount);
-void reportDamage(User loggedInUser, string equipment[][MAX_COLS], int &equipCount, string damages[][MAX_COLS], int &dmgCount);
-void viewRecordsAssistant(string history[][MAX_COLS], int histCount);
+    string history[MAX_ROWS][MAX_COLS]; // Request ID, student ID, equipment ID, quantity, action, status
+    int historyCount;
 
-// Member 3 Placeholders (Student)
-void viewAvailableEquipment(string equipment[][MAX_COLS], int equipCount);
-void requestEquipment(User loggedInUser, string equipment[][MAX_COLS], int equipCount, string requests[][MAX_COLS], int &reqCount);
-void viewMyHistory(User loggedInUser, string requests[][MAX_COLS], int reqCount, string history[][MAX_COLS], int histCount);
+    string damages[MAX_ROWS][MAX_COLS]; // Damage ID, assistant ID, equipment ID, description, status
+    int damageCount;
+};
 
-// ============================================================
-// Main Program (Entry Point)
-// ============================================================
+int getChoice();
+bool loadFile(string fileName, string table[][MAX_COLS], int &rowCount, int columns);
+void saveFile(string fileName, string table[][MAX_COLS], int rowCount, int columns);
+void loadUsers(ProjectData &data);
+void saveUsers(ProjectData &data);
+void loadAllData(ProjectData &data);
+void saveAllData(ProjectData &data);
+void addHistory(ProjectData &data, string requestID, string studentID, string equipID, string qty, string action, string status);
+int findEquipment(ProjectData &data, string equipID);
+int findRequest(ProjectData &data, string requestID);
+int findUser(ProjectData &data, string userID);
+string makeID(string prefix, int number);
+bool hasBar(string text);                              // FIX: detect the | separator inside a field
+bool userIDUsedInRecords(ProjectData &data, string userID); // FIX: stop deleted user IDs from being reused
+
+void registerUser(ProjectData &data, bool byAdmin = false); // FIX: byAdmin allows creating privileged roles
+bool loginUser(ProjectData &data, User &loggedInUser);
+void adminMenu(ProjectData &data, User &loggedInUser);
+void assistantMenu(ProjectData &data, User &loggedInUser);
+void studentMenu(ProjectData &data, User &loggedInUser);
+
+void manageLabs(ProjectData &data);
+void manageEquipment(ProjectData &data);
+void manageUsers(ProjectData &data, User &loggedInUser);
+void viewReports(ProjectData &data);
+void viewEquipment(ProjectData &data);
+void reviewRequests(ProjectData &data, User &assistant);
+void returnEquipment(ProjectData &data, User &assistant);
+void reportDamage(ProjectData &data, User &assistant);
+void viewDamageReports(ProjectData &data);
+void requestEquipment(ProjectData &data, User &student);
+void viewMyRequests(ProjectData &data, User &student);
+void viewMyHistory(ProjectData &data, User &student);
+
+// Program starts here. First load saved records, then show the main menu.
 int main() {
-    // Users array using the User struct
-    User users[MAX_ROWS];
-    int userCount = 0;
+    ProjectData data = {};
+    loadAllData(data);
 
-    // 2D string arrays for the other 5 data files
-    string labs[MAX_ROWS][MAX_COLS];
-    int labCount = 0;
-
-    string equipment[MAX_ROWS][MAX_COLS];
-    int equipCount = 0;
-
-    string requests[MAX_ROWS][MAX_COLS];
-    int reqCount = 0;
-
-    string history[MAX_ROWS][MAX_COLS];
-    int histCount = 0;
-
-    string damages[MAX_ROWS][MAX_COLS];
-    int dmgCount = 0;
-
-    // Load all 6 files from data/ when the program starts
-    loadUsers(users, userCount);
-    loadFile("data/labs.txt", labs, labCount, 3);
-    loadFile("data/equipment.txt", equipment, equipCount, 5);
-    loadFile("data/requests.txt", requests, reqCount, 6);
-    loadFile("data/history.txt", history, histCount, 6);
-    loadFile("data/damages.txt", damages, dmgCount, 5);
-
-    int choice = -1;
-    while (choice != 0) {
-        cout << endl;
-        cout << "==============================" << endl;
-        cout << "       LABKEEPER SYSTEM       " << endl;
-        cout << "==============================" << endl;
+    int choice;
+    do {
+        cout << endl << "========== LABKEEPER ==========" << endl;
         cout << "1. Login" << endl;
         cout << "2. Register" << endl;
-        cout << "0. Exit" << endl;
+        cout << "3. Exit" << endl;
         cout << "Enter choice: ";
-        choice = getMenuChoice();
+        choice = getChoice();
 
-        switch (choice) {
-            case 1: {
-                User loggedInUser;
-                if (loginUser(users, userCount, loggedInUser)) {
-                    if (loggedInUser.role == "Admin") {
-                        showAdminMenu(loggedInUser, users, userCount, labs, labCount, equipment, equipCount, requests, reqCount, history, histCount, damages, dmgCount);
-                    } else if (loggedInUser.role == "LabAssistant") {
-                        showAssistantMenu(loggedInUser, equipment, equipCount, requests, reqCount, history, histCount, damages, dmgCount);
-                    } else if (loggedInUser.role == "Student") {
-                        showStudentMenu(loggedInUser, equipment, equipCount, requests, reqCount, history, histCount);
-                    } else {
-                        cout << "Unknown user role." << endl;
-                    }
-                }
-                break;
+        if (choice == 1) {
+            User loggedInUser;
+            if (loginUser(data, loggedInUser)) {
+                if (loggedInUser.role == "Admin")
+                    adminMenu(data, loggedInUser);
+                else if (loggedInUser.role == "LabAssistant")
+                    assistantMenu(data, loggedInUser);
+                else if (loggedInUser.role == "Student")
+                    studentMenu(data, loggedInUser);
             }
-            case 2:
-                registerUser(users, userCount);
-                break;
-            case 0:
-                cout << "Goodbye!" << endl;
-                break;
-            default:
-                cout << "Invalid choice. Please enter 0, 1, or 2." << endl;
+        } else if (choice == 2) {
+            registerUser(data);
+        } else if (choice == 3) {
+            saveAllData(data);
+            cout << "Thank you for using LabKeeper." << endl;
+        } else {
+            cout << "Invalid choice. Try again." << endl;
         }
-    }
+    } while (choice != 3);
 
     return 0;
 }
 
-// ============================================================
-// Member 4: Common File Handling & Input Helpers
-// ============================================================
-
-// Safely reads an integer choice so typing letters never breaks the loop
-int getMenuChoice() {
+// Read a menu number and handle invalid input.
+int getChoice() {
     int choice;
-    cin >> choice;
-
-    while (cin.fail()) {
+    while (!(cin >> choice)) {
+        cout << "Please enter a number: ";
         cin.clear();
-        cin.ignore(1000, '\n');
-        cout << "Invalid input. Please enter a number: ";
-        cin >> choice;
+        cin.ignore(1000, 10);
     }
-
-    cin.ignore(1000, '\n');
+    cin.ignore(1000, 10);
     return choice;
 }
 
-// Checks basic email rules: no spaces, one '@', and a '.' after '@'
-bool isValidEmail(string email) {
-    int atCount = 0;
-    int atPos = -1;
-    int dotAfterAt = -1;
-
-    if (email == "") {
-        return false;
-    }
-
-    for (int i = 0; i < (int)email.length(); i++) {
-        if (email[i] == ' ') {
-            return false;
-        }
-        if (email[i] == '@') {
-            atCount++;
-            atPos = i;
-        } else if (atPos != -1 && email[i] == '.') {
-            dotAfterAt = i;
-        }
-    }
-
-    return (atCount == 1 && atPos > 0 && dotAfterAt > atPos + 1 && dotAfterAt < (int)email.length() - 1);
+// FIX: the | symbol separates fields in the data files, so it cannot appear inside a field.
+bool hasBar(string text) {
+    return text.find('|') != string::npos;
 }
 
-// Reads any '|' separated file into a 2D string array and skips blank lines
-bool loadFile(string filename, string table[][MAX_COLS], int &rowCount, int cols) {
+// FIX: true if this user ID still appears in requests, history or damage reports.
+bool userIDUsedInRecords(ProjectData &data, string userID) {
+    for (int i = 0; i < data.requestCount; i++)
+        if (data.requests[i][1] == userID) return true;
+    for (int i = 0; i < data.historyCount; i++)
+        if (data.history[i][1] == userID) return true;
+    for (int i = 0; i < data.damageCount; i++)
+        if (data.damages[i][1] == userID) return true;
+    return false;
+}
+
+// Read records from a text file. The | symbol separates the fields.
+bool loadFile(string fileName, string table[][MAX_COLS], int &rowCount, int columns) {
+    ifstream file(fileName.c_str());
     rowCount = 0;
-    ifstream inFile(filename);
+    if (!file) return false;
 
-    if (!inFile.is_open()) {
-        return false;
-    }
-
-    while (rowCount < MAX_ROWS && getline(inFile, table[rowCount][0], '|')) {
-        // Skip empty or stray newline-only rows
-        if (table[rowCount][0] == "" || table[rowCount][0] == "\r") {
-            continue;
+    string line;
+    while (getline(file, line) && rowCount < MAX_ROWS) {
+        stringstream ss(line);
+        string field;
+        int col = 0;
+        while (col < columns && getline(ss, field, '|')) {
+            table[rowCount][col] = field;
+            col++;
         }
-
-        for (int j = 1; j < cols - 1; j++) {
-            getline(inFile, table[rowCount][j], '|');
-        }
-        getline(inFile, table[rowCount][cols - 1]);
-        rowCount++;
+        if (col == columns) rowCount++;
     }
-
-    inFile.close();
+    file.close();
     return true;
 }
 
-// Writes any 2D string array back into a '|' separated file
-bool saveFile(string filename, string table[][MAX_COLS], int rowCount, int cols) {
-    ofstream outFile(filename);
-
-    if (!outFile.is_open()) {
-        cout << "Error: Could not open " << filename << endl;
-        return false;
-    }
-
+// Save the current table into a text file so the data remains after exit.
+void saveFile(string fileName, string table[][MAX_COLS], int rowCount, int columns) {
+    ofstream file(fileName.c_str());
     for (int i = 0; i < rowCount; i++) {
-        for (int j = 0; j < cols; j++) {
-            outFile << table[i][j];
-            if (j < cols - 1) {
-                outFile << "|";
-            }
+        for (int j = 0; j < columns; j++) {
+            file << table[i][j];
+            if (j < columns - 1) file << "|";
         }
-        outFile << endl;
+        file << endl;
     }
-
-    outFile.close();
-    return true;
+    file.close();
 }
 
-// Loads data/users.txt using loadFile and copies rows into the User struct array
-void loadUsers(User users[], int &userCount) {
-    string tempTable[MAX_ROWS][MAX_COLS];
-    loadFile("data/users.txt", tempTable, userCount, 5);
+// Load user details from the file and copy them into the User array.
+void loadUsers(ProjectData &data) {
+    string temp[MAX_ROWS][MAX_COLS];
+    int count = 0;
+    loadFile("data/users.txt", temp, count, 5);
+    data.userCount = count;
+    for (int i = 0; i < count; i++) {
+        data.users[i].id = temp[i][0];
+        data.users[i].name = temp[i][1];
+        data.users[i].email = temp[i][2];
+        data.users[i].password = temp[i][3];
+        data.users[i].role = temp[i][4];
+    }
 
-    for (int i = 0; i < userCount; i++) {
-        users[i].id       = tempTable[i][0];
-        users[i].name     = tempTable[i][1];
-        users[i].email    = tempTable[i][2];
-        users[i].password = tempTable[i][3];
-        users[i].role     = tempTable[i][4];
+    // First-time login details for the project demonstration.
+    if (data.userCount == 0) {
+        data.users[0].id = "U1";
+        data.users[0].name = "System Admin";
+        data.users[0].email = "admin@labkeeper.com";
+        data.users[0].password = "1234";
+        data.users[0].role = "Admin";
+        data.userCount = 1;
+        saveUsers(data);
     }
 }
 
-// Copies the User struct array into a 2D table and saves it using saveFile
-void saveUsers(User users[], int userCount) {
-    string tempTable[MAX_ROWS][MAX_COLS];
-
-    for (int i = 0; i < userCount; i++) {
-        tempTable[i][0] = users[i].id;
-        tempTable[i][1] = users[i].name;
-        tempTable[i][2] = users[i].email;
-        tempTable[i][3] = users[i].password;
-        tempTable[i][4] = users[i].role;
+// Copy user details into a table and save them in users.txt.
+void saveUsers(ProjectData &data) {
+    string temp[MAX_ROWS][MAX_COLS];
+    for (int i = 0; i < data.userCount; i++) {
+        temp[i][0] = data.users[i].id;
+        temp[i][1] = data.users[i].name;
+        temp[i][2] = data.users[i].email;
+        temp[i][3] = data.users[i].password;
+        temp[i][4] = data.users[i].role;
     }
-
-    saveFile("data/users.txt", tempTable, userCount, 5);
+    saveFile("data/users.txt", temp, data.userCount, 5);
 }
 
-// ============================================================
-// Member 4: Registration, Login, and Role Menus
-// ============================================================
+// Load users, PH Lab details, equipment, requests, history and damage reports.
+void loadAllData(ProjectData &data) {
+    loadUsers(data);
+    loadFile("data/labs.txt", data.labs, data.labCount, 3);
 
-void registerUser(User users[], int &userCount) {
-    if (userCount >= MAX_ROWS) {
+    // LabKeeper always uses this one Physics Lab, even if an old file has extra labs.
+    data.labs[0][0] = "PH01";
+    data.labs[0][1] = "Physics Lab";
+    data.labs[0][2] = "GIKI";
+    data.labCount = 1;
+    saveFile("data/labs.txt", data.labs, data.labCount, 3);
+
+    loadFile("data/equipment.txt", data.equipment, data.equipmentCount, 5);
+    loadFile("data/requests.txt", data.requests, data.requestCount, 5);
+    loadFile("data/history.txt", data.history, data.historyCount, 6);
+    loadFile("data/damages.txt", data.damages, data.damageCount, 5);
+}
+
+// Save all project records before leaving a dashboard or closing the program.
+void saveAllData(ProjectData &data) {
+    saveUsers(data);
+    saveFile("data/labs.txt", data.labs, data.labCount, 3);
+    // Save both files because the available quantity and request list have changed.
+    saveFile("data/equipment.txt", data.equipment, data.equipmentCount, 5);
+    saveFile("data/requests.txt", data.requests, data.requestCount, 5);
+    saveFile("data/history.txt", data.history, data.historyCount, 6);
+    saveFile("data/damages.txt", data.damages, data.damageCount, 5);
+}
+
+// Generate IDs such as U1 for users, R1 for requests and D1 for damage reports.
+string makeID(string prefix, int number) {
+    return prefix + to_string(number);
+}
+
+// Search for an equipment ID. Return its array position, or -1 if not found.
+int findEquipment(ProjectData &data, string equipID) {
+    for (int i = 0; i < data.equipmentCount; i++)
+        if (data.equipment[i][0] == equipID) return i;
+    return -1;
+}
+
+// Search for a request ID and return the position of that request.
+int findRequest(ProjectData &data, string requestID) {
+    for (int i = 0; i < data.requestCount; i++)
+        if (data.requests[i][0] == requestID) return i;
+    return -1;
+}
+
+// Search for a user ID and return the position of that user.
+int findUser(ProjectData &data, string userID) {
+    for (int i = 0; i < data.userCount; i++)
+        if (data.users[i].id == userID) return i;
+    return -1;
+}
+
+// Add an activity such as request, issue, rejection or return to history.txt.
+void addHistory(ProjectData &data, string requestID, string studentID, string equipID, string qty, string action, string status) {
+    // FIX: tell the user instead of silently dropping the record.
+    // (The functions that call this check for space first, so this is only a safety net.)
+    if (data.historyCount >= MAX_ROWS) {
+        cout << "Warning: history is full. This action was not logged." << endl;
+        return;
+    }
+
+    // The next free row is where the new history record will be stored.
+    int i = data.historyCount;
+    data.history[i][0] = requestID;
+    data.history[i][1] = studentID;
+    data.history[i][2] = equipID;
+    data.history[i][3] = qty;
+    data.history[i][4] = action;
+    data.history[i][5] = status;
+    data.historyCount++;
+    saveFile("data/history.txt", data.history, data.historyCount, 6);
+}
+
+// Take the new user details, check them and save the account.
+// FIX: public registration creates Students only. An admin can create other roles.
+void registerUser(ProjectData &data, bool byAdmin) {
+    if (data.userCount >= MAX_ROWS) {
         cout << "User limit reached." << endl;
         return;
     }
 
-    User newUser;
-    cout << endl;
-    cout << "--- Register New Account ---" << endl;
-    cout << "Enter Full Name: ";
-    getline(cin, newUser.name);
+    User user;
+    cout << "Enter full name: ";
+    getline(cin, user.name);
+    cout << "Enter email: ";
+    getline(cin, user.email);
+    cout << "Enter password: ";
+    getline(cin, user.password);
 
-    cout << "Enter Email: ";
-    getline(cin, newUser.email);
-
-    if (newUser.name == "" || !isValidEmail(newUser.email)) {
-        cout << "Invalid name or email format (example: name@domain.com)." << endl;
+    // All three fields are required to create an account.
+    if (user.name == "" || user.email == "" || user.password == "") {
+        cout << "Fields cannot be empty." << endl;
         return;
     }
-
-    // Check if email is already registered
-    for (int i = 0; i < userCount; i++) {
-        if (users[i].email == newUser.email) {
+    // FIX: the | symbol would break the users.txt file format.
+    if (hasBar(user.name) || hasBar(user.email) || hasBar(user.password)) {
+        cout << "Fields cannot contain the | symbol." << endl;
+        return;
+    }
+    // Do not allow two accounts to use the same email address.
+    for (int i = 0; i < data.userCount; i++) {
+        if (data.users[i].email == user.email) {
             cout << "This email is already registered." << endl;
             return;
         }
     }
 
-    cout << "Enter Password: ";
-    getline(cin, newUser.password);
-
-    if (newUser.password == "") {
-        cout << "Password cannot be empty." << endl;
-        return;
-    }
-
-    cout << "Select Role:" << endl;
-    cout << "1. Admin" << endl;
-    cout << "2. Lab Assistant" << endl;
-    cout << "3. Student" << endl;
-    cout << "Enter choice: ";
-    int roleChoice = getMenuChoice();
-
-    if (roleChoice == 1) {
-        newUser.role = "Admin";
-    } else if (roleChoice == 2) {
-        newUser.role = "LabAssistant";
-    } else if (roleChoice == 3) {
-        newUser.role = "Student";
+    if (byAdmin) {
+        cout << "Select role:" << endl << "1. Admin" << endl << "2. Lab Assistant" << endl << "3. Student" << endl << "Choice: ";
+        int roleChoice = getChoice();
+        if (roleChoice == 1) user.role = "Admin";
+        else if (roleChoice == 2) user.role = "LabAssistant";
+        else if (roleChoice == 3) user.role = "Student";
+        else {
+            cout << "Invalid role. Registration cancelled." << endl;
+            return;
+        }
     } else {
-        cout << "Invalid role choice. Registration cancelled." << endl;
-        return;
+        user.role = "Student";
     }
 
-    newUser.id = "U" + to_string(userCount + 1);
-    users[userCount] = newUser;
-    userCount++;
-
-    saveUsers(users, userCount);
-    cout << "Account created! Your ID is " << newUser.id << endl;
+    // Find the next unused user ID. FIX: also skip IDs that old records still refer to,
+    // so a new account can never inherit the requests of a deleted user.
+    int nextID = 1;
+    user.id = makeID("U", nextID);
+    while (findUser(data, user.id) != -1 || userIDUsedInRecords(data, user.id)) {
+        nextID++;
+        user.id = makeID("U", nextID);
+    }
+    data.users[data.userCount] = user;
+    data.userCount++;
+    saveUsers(data);
+    cout << "Registration successful. The user ID is " << user.id << "." << endl;
 }
 
-bool loginUser(User users[], int userCount, User &loggedInUser) {
-    string email;
-    string password;
-
-    cout << endl;
-    cout << "--- Login ---" << endl;
-    cout << "Enter Email: ";
+// Check the entered email and password against the saved user accounts.
+bool loginUser(ProjectData &data, User &loggedInUser) {
+    string email, password;
+    cout << "Email: ";
     getline(cin, email);
-
-    cout << "Enter Password: ";
+    cout << "Password: ";
     getline(cin, password);
 
-    for (int i = 0; i < userCount; i++) {
-        if (users[i].email == email && users[i].password == password) {
-            loggedInUser = users[i];
-            cout << endl;
-            cout << "Welcome, " << loggedInUser.name << " (" << loggedInUser.role << ")!" << endl;
+    // Check each saved account until both details match.
+    for (int i = 0; i < data.userCount; i++) {
+        if (data.users[i].email == email && data.users[i].password == password) {
+            loggedInUser = data.users[i];
+            cout << "Welcome, " << loggedInUser.name << "!" << endl;
             return true;
         }
     }
-
-    cout << "Invalid email or password." << endl;
+    cout << "Incorrect email or password." << endl;
     return false;
 }
 
-void showAdminMenu(User loggedInUser, User users[], int &userCount, string labs[][MAX_COLS], int &labCount, string equipment[][MAX_COLS], int &equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int &histCount, string damages[][MAX_COLS], int &dmgCount) {
-    int choice = -1;
+// Display admin options for the Physics Lab equipment and project records.
+void adminMenu(ProjectData &data, User &loggedInUser) {
+    int choice;
+    do {
+        cout << endl << "--- ADMIN DASHBOARD ---" << endl;
+        cout << "1. View PH Lab details" << endl;
+        cout << "2. Manage equipment" << endl;
+        cout << "3. Manage users" << endl;
+        cout << "4. View borrowing history" << endl;
+        cout << "5. Generate reports" << endl;
+        cout << "6. Logout" << endl;
+        cout << "Choice: ";
+        choice = getChoice();
+        if (choice == 1) manageLabs(data);
+        else if (choice == 2) manageEquipment(data);
+        else if (choice == 3) manageUsers(data, loggedInUser);
+        else if (choice == 4) {
+            cout << endl << "Request ID | Student ID | Equipment ID | Qty | Action | Status" << endl;
+            for (int i = 0; i < data.historyCount; i++) {
+                for (int j = 0; j < 6; j++) {
+                    cout << data.history[i][j];
+                    if (j == 5) cout << endl;
+                    else cout << " | ";
+                }
+            }
+        }
+        else if (choice == 5) viewReports(data);
+        else if (choice != 6) cout << "Invalid choice." << endl;
+    } while (choice != 6);
+    saveAllData(data);
+}
 
-    while (choice != 0) {
-        cout << endl;
-        cout << "=== ADMIN MENU (" << loggedInUser.name << ") ===" << endl;
-        cout << "1. Manage Laboratories" << endl;
-        cout << "2. Manage Equipment" << endl;
-        cout << "3. Manage Users" << endl;
-        cout << "4. View Borrowing History" << endl;
-        cout << "5. Generate Reports" << endl;
-        cout << "0. Logout" << endl;
-        cout << "Enter choice: ";
-        choice = getMenuChoice();
+// This project manages only one laboratory: the Physics (PH) Lab.
+// Its details are fixed, so the admin can view them but cannot add other labs.
+void manageLabs(ProjectData &data) {
+    cout << endl << "--- PHYSICS LAB DETAILS ---" << endl;
+    cout << "PH Lab ID: " << data.labs[0][0] << endl;
+    cout << "Lab Name: " << data.labs[0][1] << endl;
+    cout << "Location: " << data.labs[0][2] << endl;
+    cout << "All equipment in LabKeeper belongs to this PH Lab." << endl;
+}
 
-        switch (choice) {
-            case 1:
-                manageLaboratories(labs, labCount);
-                break;
-            case 2:
-                manageEquipment(equipment, equipCount);
-                break;
-            case 3:
-                manageUsers(users, userCount);
-                break;
-            case 4:
-                viewAllBorrowingHistory(history, histCount);
-                break;
-            case 5:
-                generateReports(equipment, equipCount, history, histCount, damages, dmgCount);
-                break;
-            case 0:
-                cout << "Logged out." << endl;
-                break;
-            default:
-                cout << "Invalid choice. Please choose 0 to 5." << endl;
+// Add, display or delete equipment that belongs to the Physics Lab.
+void manageEquipment(ProjectData &data) {
+    int choice;
+    do {
+        cout << endl << "--- EQUIPMENT ---" << endl << "1. Add equipment" << endl << "2. View equipment" << endl << "3. Delete equipment" << endl << "4. Back" << endl << "Choice: ";
+        choice = getChoice();
+        if (choice == 1) {
+            if (data.equipmentCount >= MAX_ROWS) { cout << "Equipment limit reached." << endl; continue; }
+            string id, name, totalText;
+            cout << "Equipment ID: "; getline(cin, id);
+            cout << "Equipment name: "; getline(cin, name);
+            cout << "Total quantity: "; getline(cin, totalText);
+            // FIX: start total at 0, check the parse result first, and reject extra text like "5abc".
+            stringstream ss(totalText); int total = 0; string extra;
+            ss >> total;
+            if (ss.fail() || (ss >> extra)) total = 0;
+            if (id == "" || name == "" || total <= 0) { cout << "Invalid details." << endl; continue; }
+            // FIX: the | symbol would break the equipment.txt file format.
+            if (hasBar(id) || hasBar(name)) { cout << "Equipment ID and name cannot contain the | symbol." << endl; continue; }
+            if (findEquipment(data, id) != -1) { cout << "Equipment ID already exists." << endl; continue; }
+            // Store the new equipment in the next empty row.
+            data.equipment[data.equipmentCount][0] = id;
+            data.equipment[data.equipmentCount][1] = name;
+            data.equipment[data.equipmentCount][2] = "PH01";
+            data.equipment[data.equipmentCount][3] = to_string(total);
+            data.equipment[data.equipmentCount][4] = to_string(total);
+            data.equipmentCount++;
+            saveFile("data/equipment.txt", data.equipment, data.equipmentCount, 5);
+            cout << "Equipment added." << endl;
+        } else if (choice == 2) viewEquipment(data);
+        else if (choice == 3) {
+            string id; cout << "Enter equipment ID to delete: "; getline(cin, id);
+            int index = findEquipment(data, id);
+            if (index == -1) cout << "Equipment not found." << endl;
+            else {
+                // FIX: block deletion if ANY request or damage report refers to this equipment,
+                // not just pending/approved ones. Otherwise history and reports would point to nothing.
+                bool inUse = false;
+                for (int i = 0; i < data.requestCount; i++)
+                    if (data.requests[i][2] == id) inUse = true;
+                for (int i = 0; i < data.damageCount; i++)
+                    if (data.damages[i][2] == id) inUse = true;
+                if (inUse) cout << "Cannot delete equipment that has requests or damage reports." << endl;
+                else {
+                    for (int i = index; i < data.equipmentCount - 1; i++)
+                        for (int j = 0; j < 5; j++) data.equipment[i][j] = data.equipment[i + 1][j];
+                    data.equipmentCount--;
+                    saveFile("data/equipment.txt", data.equipment, data.equipmentCount, 5);
+                    cout << "Equipment deleted." << endl;
+                }
+            }
+        }
+    } while (choice != 4);
+}
+
+// Display each equipment item with its total and available quantity.
+void viewEquipment(ProjectData &data) {
+    cout << endl << "ID | Equipment | PH Lab ID | Total | Available" << endl;
+    for (int i = 0; i < data.equipmentCount; i++)
+        cout << data.equipment[i][0] << " | " << data.equipment[i][1] << " | " << data.equipment[i][2] << " | " << data.equipment[i][3] << " | " << data.equipment[i][4] << endl;
+    if (data.equipmentCount == 0) cout << "No equipment has been added yet." << endl;
+}
+
+// Let the admin view registered users, add a user, or delete another user.
+void manageUsers(ProjectData &data, User &loggedInUser) {
+    int choice;
+    do {
+        cout << endl << "--- USERS ---" << endl << "1. View users" << endl << "2. Delete user" << endl << "3. Add user" << endl << "4. Back" << endl << "Choice: ";
+        choice = getChoice();
+        if (choice == 1) {
+            cout << endl << "ID | Name | Email | Role" << endl;
+            for (int i = 0; i < data.userCount; i++)
+                cout << data.users[i].id << " | " << data.users[i].name << " | " << data.users[i].email << " | " << data.users[i].role << endl;
+        } else if (choice == 2) {
+            string id; cout << "Enter user ID to delete: "; getline(cin, id);
+            int index = findUser(data, id);
+            if (index == -1) cout << "User not found." << endl;
+            else if (data.users[index].id == loggedInUser.id) cout << "You cannot delete your own account while logged in." << endl;
+            else {
+                // FIX: do not delete a user who still has pending or borrowed equipment.
+                bool active = false;
+                for (int i = 0; i < data.requestCount; i++)
+                    if (data.requests[i][1] == id && (data.requests[i][4] == "PENDING" || data.requests[i][4] == "APPROVED")) active = true;
+                if (active) cout << "Cannot delete a user with pending or borrowed requests." << endl;
+                else {
+                    for (int i = index; i < data.userCount - 1; i++) data.users[i] = data.users[i + 1];
+                    data.userCount--;
+                    saveUsers(data);
+                    cout << "User deleted." << endl;
+                }
+            }
+        } else if (choice == 3) {
+            registerUser(data, true);   // FIX: only an admin can create Admin / Lab Assistant accounts
+        }
+    } while (choice != 4);
+}
+
+// Calculate totals from the saved arrays and display a project report.
+void viewReports(ProjectData &data) {
+    int total = 0, available = 0, borrowed = 0, pending = 0;
+    for (int i = 0; i < data.equipmentCount; i++) {
+        stringstream a(data.equipment[i][3]), b(data.equipment[i][4]);
+        int t = 0, av = 0; a >> t; b >> av;
+        total += t; available += av;
+    }
+    for (int i = 0; i < data.requestCount; i++) {
+        if (data.requests[i][4] == "APPROVED") borrowed += 1;
+        if (data.requests[i][4] == "PENDING") pending += 1;
+    }
+    cout << endl << "========== PROJECT REPORT ==========" << endl;
+    cout << "Total users: " << data.userCount << endl;
+    cout << "Total laboratories: " << data.labCount << endl;
+    cout << "Equipment types: " << data.equipmentCount << endl;
+    cout << "Total equipment units: " << total << endl;
+    cout << "Available units: " << available << endl;
+    cout << "Borrowed requests: " << borrowed << endl;
+    cout << "Pending requests: " << pending << endl;
+    cout << "Damage reports: " << data.damageCount << endl;
+}
+
+// The lab assistant processes requests, returns and damage reports.
+void assistantMenu(ProjectData &data, User &loggedInUser) {
+    int choice;
+    do {
+        cout << endl << "--- LAB ASSISTANT DASHBOARD ---" << endl << "1. View equipment" << endl << "2. Review pending requests" << endl << "3. Record equipment return" << endl << "4. Report damage" << endl << "5. View damage reports" << endl << "6. View borrowing records" << endl << "7. Logout" << endl << "Choice: ";
+        choice = getChoice();
+        if (choice == 1) viewEquipment(data);
+        else if (choice == 2) reviewRequests(data, loggedInUser);
+        else if (choice == 3) returnEquipment(data, loggedInUser);
+        else if (choice == 4) reportDamage(data, loggedInUser);
+        else if (choice == 5) viewDamageReports(data);
+        else if (choice == 6) {
+            cout << endl << "Request ID | Student ID | Equipment ID | Qty | Action | Status" << endl;
+            for (int i = 0; i < data.historyCount; i++)
+                for (int j = 0; j < 6; j++) {
+                    cout << data.history[i][j];
+                    if (j == 5) cout << endl;
+                    else cout << " | ";
+                }
+        }
+        else if (choice != 7) cout << "Invalid choice." << endl;
+    } while (choice != 7);
+    saveAllData(data);
+}
+
+// Display pending student requests and let the assistant approve or reject one.
+void reviewRequests(ProjectData &data, User &assistant) {
+    // FIX: every decision adds a history row, so stop here if the log is full.
+    if (data.historyCount >= MAX_ROWS) { cout << "History log is full. Cannot process requests." << endl; return; }
+    cout << endl << "--- PENDING REQUESTS ---" << endl;
+    bool found = false;
+    for (int i = 0; i < data.requestCount; i++) {
+        if (data.requests[i][4] == "PENDING") {
+            cout << data.requests[i][0] << " | Student: " << data.requests[i][1]
+                 << " | Equipment: " << data.requests[i][2] << " | Qty: " << data.requests[i][3] << endl;
+            found = true;
         }
     }
+    if (!found) { cout << "No pending requests." << endl; return; }
+
+    string id; cout << "Enter request ID to process (or 0 to go back): "; getline(cin, id);
+    if (id == "0") return;
+    int index = findRequest(data, id);
+    if (index == -1 || data.requests[index][4] != "PENDING") { cout << "Pending request not found." << endl; return; }
+
+    cout << "1. Approve" << endl << "2. Reject" << endl << "Choice: ";
+    int choice = getChoice();
+    if (choice == 1) {
+        // The quantity was reserved when the student made the request.
+        // Do not subtract it again when the assistant approves the request.
+        data.requests[index][4] = "APPROVED";
+        addHistory(data, data.requests[index][0], data.requests[index][1], data.requests[index][2], data.requests[index][3], "ISSUED by " + assistant.id, "APPROVED");
+        cout << "Request approved and equipment issued." << endl;
+    } else if (choice == 2) {
+        int eq = findEquipment(data, data.requests[index][2]);
+        if (eq != -1) {
+            int available = 0; stringstream ss(data.equipment[eq][4]); ss >> available;
+            int qty = 0; stringstream qs(data.requests[index][3]); qs >> qty;
+            data.equipment[eq][4] = to_string(available + qty);
+            saveFile("data/equipment.txt", data.equipment, data.equipmentCount, 5);
+        }
+        data.requests[index][4] = "REJECTED";
+        addHistory(data, data.requests[index][0], data.requests[index][1], data.requests[index][2], data.requests[index][3], "REQUEST", "REJECTED");
+        cout << "Request rejected. Reserved quantity has been released." << endl;
+    } else cout << "Invalid choice." << endl;
+    saveFile("data/requests.txt", data.requests, data.requestCount, 5);
 }
 
-void showAssistantMenu(User loggedInUser, string equipment[][MAX_COLS], int &equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int &histCount, string damages[][MAX_COLS], int &dmgCount) {
-    int choice = -1;
-
-    while (choice != 0) {
-        cout << endl;
-        cout << "=== LAB ASSISTANT MENU (" << loggedInUser.name << ") ===" << endl;
-        cout << "1. View Equipment" << endl;
-        cout << "2. Approve / Reject Requests" << endl;
-        cout << "3. Issue & Return Equipment" << endl;
-        cout << "4. Report Damaged Equipment" << endl;
-        cout << "5. View Borrowing Records" << endl;
-        cout << "0. Logout" << endl;
-        cout << "Enter choice: ";
-        choice = getMenuChoice();
-
-        switch (choice) {
-            case 1:
-                viewEquipmentAssistant(equipment, equipCount);
-                break;
-            case 2:
-                reviewRequests(requests, reqCount);
-                break;
-            case 3:
-                issueAndReturnEquipment(equipment, equipCount, requests, reqCount, history, histCount);
-                break;
-            case 4:
-                reportDamage(loggedInUser, equipment, equipCount, damages, dmgCount);
-                break;
-            case 5:
-                viewRecordsAssistant(history, histCount);
-                break;
-            case 0:
-                cout << "Logged out." << endl;
-                break;
-            default:
-                cout << "Invalid choice. Please choose 0 to 5." << endl;
+// Mark borrowed equipment as returned and increase its available quantity.
+void returnEquipment(ProjectData &data, User &assistant) {
+    // FIX: a return adds a history row, so stop here if the log is full.
+    if (data.historyCount >= MAX_ROWS) { cout << "History log is full. Cannot record returns." << endl; return; }
+    cout << endl << "--- APPROVED / BORROWED REQUESTS ---" << endl;
+    bool found = false;
+    for (int i = 0; i < data.requestCount; i++) {
+        if (data.requests[i][4] == "APPROVED") {
+            cout << data.requests[i][0] << " | Student: " << data.requests[i][1]
+                 << " | Equipment: " << data.requests[i][2] << " | Qty: " << data.requests[i][3] << endl;
+            found = true;
         }
     }
+    if (!found) { cout << "No equipment is currently borrowed." << endl; return; }
+    string id; cout << "Enter request ID to mark as returned: "; getline(cin, id);
+    int index = findRequest(data, id);
+    if (index == -1 || data.requests[index][4] != "APPROVED") { cout << "Borrowed request not found." << endl; return; }
+
+    int eq = findEquipment(data, data.requests[index][2]);
+    if (eq != -1) {
+        int available = 0, qty = 0;
+        stringstream a(data.equipment[eq][4]), q(data.requests[index][3]);
+        a >> available; q >> qty;
+        data.equipment[eq][4] = to_string(available + qty);
+        saveFile("data/equipment.txt", data.equipment, data.equipmentCount, 5);
+    }
+    // Update the request status after adding the returned quantity to stock.
+    data.requests[index][4] = "RETURNED";
+    addHistory(data, data.requests[index][0], data.requests[index][1], data.requests[index][2], data.requests[index][3], "RETURN by " + assistant.id, "RETURNED");
+    saveFile("data/requests.txt", data.requests, data.requestCount, 5);
+    cout << "Return recorded. Available quantity updated." << endl;
 }
 
-void showStudentMenu(User loggedInUser, string equipment[][MAX_COLS], int equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int histCount) {
-    int choice = -1;
+// Record damaged Physics Lab equipment and save the report.
+void reportDamage(ProjectData &data, User &assistant) {
+    if (data.damageCount >= MAX_ROWS) { cout << "Damage report limit reached." << endl; return; }
+    string equipID, description;
+    cout << "Equipment ID: "; getline(cin, equipID);
+    if (findEquipment(data, equipID) == -1) { cout << "Equipment not found." << endl; return; }
+    cout << "Describe the damage: "; getline(cin, description);
+    if (description == "" || description.find('|') != string::npos) { cout << "Description cannot be empty or contain |." << endl; return; }
+    int i = data.damageCount;
+    // FIX: find an unused damage ID instead of assuming it is count + 1.
+    int nextID = i + 1;
+    bool taken = true;
+    while (taken) {
+        taken = false;
+        for (int k = 0; k < data.damageCount; k++)
+            if (data.damages[k][0] == makeID("D", nextID)) taken = true;
+        if (taken) nextID++;
+    }
+    // Store the report details in one row of the damage table.
+    data.damages[i][0] = makeID("D", nextID);
+    data.damages[i][1] = assistant.id;
+    data.damages[i][2] = equipID;
+    data.damages[i][3] = description;
+    data.damages[i][4] = "REPORTED";
+    data.damageCount++;
+    saveFile("data/damages.txt", data.damages, data.damageCount, 5);
+    cout << "Damage report saved." << endl;
+}
 
-    while (choice != 0) {
-        cout << endl;
-        cout << "=== STUDENT MENU (" << loggedInUser.name << ") ===" << endl;
-        cout << "1. View Available Equipment" << endl;
-        cout << "2. Request Equipment" << endl;
-        cout << "3. View My Borrowing History" << endl;
-        cout << "0. Logout" << endl;
-        cout << "Enter choice: ";
-        choice = getMenuChoice();
+// Display damage reports that have already been saved.
+void viewDamageReports(ProjectData &data) {
+    cout << endl << "Damage ID | Assistant ID | Equipment ID | Description | Status" << endl;
+    for (int i = 0; i < data.damageCount; i++)
+        for (int j = 0; j < 5; j++) {
+            cout << data.damages[i][j];
+            if (j == 4) cout << endl;
+            else cout << " | ";
+        }
+    if (data.damageCount == 0) cout << "No damage reports." << endl;
+}
 
-        switch (choice) {
-            case 1:
-                viewAvailableEquipment(equipment, equipCount);
-                break;
-            case 2:
-                requestEquipment(loggedInUser, equipment, equipCount, requests, reqCount);
-                break;
-            case 3:
-                viewMyHistory(loggedInUser, requests, reqCount, history, histCount);
-                break;
-            case 0:
-                cout << "Logged out." << endl;
-                break;
-            default:
-                cout << "Invalid choice. Please choose 0 to 3." << endl;
+// Display the options available to a student after login.
+void studentMenu(ProjectData &data, User &loggedInUser) {
+    int choice;
+    do {
+        cout << endl << "--- STUDENT DASHBOARD ---" << endl << "1. View available equipment" << endl << "2. Request equipment" << endl << "3. View my request status" << endl << "4. View my borrowing history" << endl << "5. Logout" << endl << "Choice: ";
+        choice = getChoice();
+        if (choice == 1) viewEquipment(data);
+        else if (choice == 2) requestEquipment(data, loggedInUser);
+        else if (choice == 3) viewMyRequests(data, loggedInUser);
+        else if (choice == 4) viewMyHistory(data, loggedInUser);
+        else if (choice != 5) cout << "Invalid choice." << endl;
+    } while (choice != 5);
+    saveAllData(data);
+}
+
+// Check stock, reserve the quantity and save a new pending request.
+void requestEquipment(ProjectData &data, User &student) {
+    if (data.requestCount >= MAX_ROWS) { cout << "Request limit reached." << endl; return; }
+    // FIX: every request adds a history row, so refuse new requests when the log is full.
+    if (data.historyCount >= MAX_ROWS) { cout << "History log is full. Cannot accept new requests." << endl; return; }
+    viewEquipment(data);
+    string equipID, qtyText;
+    cout << "Enter equipment ID: "; getline(cin, equipID);
+    int index = findEquipment(data, equipID);
+    if (index == -1) { cout << "Equipment not found." << endl; return; }
+    cout << "Enter quantity: "; getline(cin, qtyText);
+    stringstream ss(qtyText); int qty = 0; ss >> qty;
+    if (ss.fail() || qty <= 0) { cout << "Enter a valid positive quantity." << endl; return; }
+    int available = 0; stringstream av(data.equipment[index][4]); av >> available;
+    if (qty > available) { cout << "Not enough equipment is available." << endl; return; }
+
+    // Keep the requested quantity reserved while the assistant makes a decision.
+    data.equipment[index][4] = to_string(available - qty);
+    // FIX: find an unused request ID instead of assuming it is count + 1.
+    int nextID = data.requestCount + 1;
+    while (findRequest(data, makeID("R", nextID)) != -1) nextID++;
+    string requestID = makeID("R", nextID);
+    int i = data.requestCount;
+    // Store the request ID, student, equipment, quantity and current status.
+    data.requests[i][0] = requestID;
+    data.requests[i][1] = student.id;
+    data.requests[i][2] = equipID;
+    data.requests[i][3] = to_string(qty);
+    data.requests[i][4] = "PENDING";
+    data.requestCount++;
+    // Save both files because the available quantity and request list have changed.
+    saveFile("data/equipment.txt", data.equipment, data.equipmentCount, 5);
+    saveFile("data/requests.txt", data.requests, data.requestCount, 5);
+    addHistory(data, requestID, student.id, equipID, to_string(qty), "REQUEST", "PENDING");
+    cout << "Request submitted. Your request ID is " << requestID << "." << endl;
+}
+
+// Display only the requests made by the currently logged-in student.
+void viewMyRequests(ProjectData &data, User &student) {
+    cout << endl << "Request ID | Equipment ID | Qty | Status" << endl;
+    bool found = false;
+    for (int i = 0; i < data.requestCount; i++) {
+        if (data.requests[i][1] == student.id) {
+            cout << data.requests[i][0] << " | " << data.requests[i][2] << " | " << data.requests[i][3] << " | " << data.requests[i][4] << endl;
+            found = true;
         }
     }
+    if (!found) cout << "You have not made any requests." << endl;
 }
 
-// ============================================================
-// Member 1 Section: Administrator (Teammate puts code here)
-// ============================================================
-
-void manageLaboratories(string labs[][MAX_COLS], int &labCount) {
-    cout << "[Member 1] Manage Laboratories (Total labs: " << labCount << ")" << endl;
-}
-
-void manageEquipment(string equipment[][MAX_COLS], int &equipCount) {
-    cout << "[Member 1] Manage Equipment (Total items: " << equipCount << ")" << endl;
-}
-
-void manageUsers(User users[], int &userCount) {
-    cout << "[Member 1] Manage Users (Total users: " << userCount << ")" << endl;
-}
-
-void viewAllBorrowingHistory(string history[][MAX_COLS], int histCount) {
-    cout << "[Member 1] View Borrowing History (Total records: " << histCount << ")" << endl;
-}
-
-void generateReports(string equipment[][MAX_COLS], int equipCount, string history[][MAX_COLS], int histCount, string damages[][MAX_COLS], int dmgCount) {
-    cout << "[Member 1] Generate Reports (Equip: " << equipCount << ", History: " << histCount << ", Damages: " << dmgCount << ")" << endl;
-}
-
-// ============================================================
-// Member 2 Section: Lab Assistant (Teammate puts code here)
-// ============================================================
-
-void viewEquipmentAssistant(string equipment[][MAX_COLS], int equipCount) {
-    cout << "[Member 2] View Equipment (Total items: " << equipCount << ")" << endl;
-}
-
-void reviewRequests(string requests[][MAX_COLS], int &reqCount) {
-    cout << "[Member 2] Approve / Reject Requests (Total requests: " << reqCount << ")" << endl;
-}
-
-void issueAndReturnEquipment(string equipment[][MAX_COLS], int &equipCount, string requests[][MAX_COLS], int &reqCount, string history[][MAX_COLS], int &histCount) {
-    cout << "[Member 2] Issue & Return Equipment (History records: " << histCount << ")" << endl;
-}
-
-void reportDamage(User loggedInUser, string equipment[][MAX_COLS], int &equipCount, string damages[][MAX_COLS], int &dmgCount) {
-    cout << "[Member 2] Report Damage by " << loggedInUser.email << " (Total damages: " << dmgCount << ")" << endl;
-}
-
-void viewRecordsAssistant(string history[][MAX_COLS], int histCount) {
-    cout << "[Member 2] View Borrowing Records (Total records: " << histCount << ")" << endl;
-}
-
-// ============================================================
-// Member 3 Section: Student (Teammate puts code here)
-// ============================================================
-
-void viewAvailableEquipment(string equipment[][MAX_COLS], int equipCount) {
-    cout << "[Member 3] View Available Equipment (Total items: " << equipCount << ")" << endl;
-}
-
-void requestEquipment(User loggedInUser, string equipment[][MAX_COLS], int equipCount, string requests[][MAX_COLS], int &reqCount) {
-    cout << "[Member 3] Request Equipment for " << loggedInUser.email << " (Total requests: " << reqCount << ")" << endl;
-}
-
-void viewMyHistory(User loggedInUser, string requests[][MAX_COLS], int reqCount, string history[][MAX_COLS], int histCount) {
-    cout << "[Member 3] View Borrowing History for " << loggedInUser.email << endl;
+// Display only the borrowing activity of the currently logged-in student.
+void viewMyHistory(ProjectData &data, User &student) {
+    cout << endl << "Request ID | Equipment ID | Qty | Action | Status" << endl;
+    bool found = false;
+    for (int i = 0; i < data.historyCount; i++) {
+        if (data.history[i][1] == student.id) {
+            cout << data.history[i][0] << " | " << data.history[i][2] << " | " << data.history[i][3]
+                 << " | " << data.history[i][4] << " | " << data.history[i][5] << endl;
+            found = true;
+        }
+    }
+    if (!found) cout << "No borrowing history found." << endl;
 }
